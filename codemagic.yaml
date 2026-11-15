@@ -41,10 +41,17 @@ workflows:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEXT" xcode/Info.plist
       - name: Build the .ipa
         script: |
+          set +e
           if [ -d xcode/Unity-iPhone.xcworkspace ]; then
             xcode-project build-ipa --workspace xcode/Unity-iPhone.xcworkspace --scheme Unity-iPhone
           else
             xcode-project build-ipa --project xcode/Unity-iPhone.xcodeproj --scheme Unity-iPhone
+          fi
+          RC=$?
+          if [ $RC -ne 0 ]; then
+            echo "===== xcodebuild errors ====="
+            grep -h -B3 -A3 -E "error:|error -|requires a provisioning|doesn't (include|support|match)|entitlement" /tmp/xcodebuild_logs/*.log | tail -120
+            exit $RC
           fi
       - name: Mağaza kural taraması (Greenlight + ikili dosya) — sadece rapor, derlemeyi durdurmaz
         ignore_failure: true
