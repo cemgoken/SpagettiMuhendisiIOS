@@ -1,0 +1,71 @@
+# Spaghetti Engineer → TestFlight, built on Codemagic's Mac machines (no Mac needed here).
+# Unity on Windows makes upload/spagetti-xcode.zip  (Spagetti > iOS: Build Xcode Project (for TestFlight)).
+# That zip is put in Dropbox; its direct-download link (ending in dl=1) is the XCODE_ZIP_URL variable
+# (Codemagic > app > Environment variables, group "spagetti"). Builds are started by hand: "Start new build".
+workflows:
+  ios-testflight:
+    name: Spaghetti Engineer iOS → TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: Magnevo ASC          # the same App Store Connect API key used by the other games
+    environment:
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.cemgoken.spagettimuhendisi
+      groups:
+        - spagetti                                # holds XCODE_ZIP_URL
+      vars:
+        BUNDLE_ID: com.cemgoken.spagettimuhendisi
+      xcode: latest
+      cocoapods: default
+    scripts:
+      - name: Download the Xcode project
+        script: |
+          curl -L --fail --retry 3 -o xcode.zip "$XCODE_ZIP_URL"
+          unzip -q xcode.zip
+          chmod -R +x xcode/Il2CppOutputProject/IL2CPP 2>/dev/null || true
+          chmod +x xcode/usymtool* 2>/dev/null || true
+          find xcode -name "*.sh" -exec chmod +x {} \;
+          ls xcode
+      - name: CocoaPods (only if Unity added a Podfile)
+        script: |
+          if [ -f xcode/Podfile ]; then cd xcode && pod install; fi
+      - name: Apply App Store signing profile
+        script: |
+          xcode-project use-profiles --project xcode/Unity-iPhone.xcodeproj
+      - name: Next build number
+        script: |
+          NEXT=$((BUILD_NUMBER + 1))           # Codemagic's own counter: grows with every build
+          echo "Build number: $NEXT"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEXT" xcode/Info.plist
+      - name: Build the .ipa
+        script: |
+          if [ -d xcode/Unity-iPhone.xcworkspace ]; then
+            xcode-project build-ipa --workspace xcode/Unity-iPhone.xcworkspace --scheme Unity-iPhone
+          else
+            xcode-project build-ipa --project xcode/Unity-iPhone.xcodeproj --scheme Unity-iPhone
+          fi
+      - name: Mağaza kural taraması (Greenlight + ikili dosya) — sadece rapor, derlemeyi durdurmaz
+        ignore_failure: true
+        script: |
+          mkdir -p tarama
+          brew install revylai/tap/greenlight >/dev/null 2>&1 || true
+          IPA=$(ls build/ios/ipa/*.ipa | head -1)
+          greenlight preflight xcode --ipa "$IPA" > tarama/greenlight.txt 2>&1 || true
+          # Derlenmiş dosyada Apple'ın "gizli özellik" sayabileceği izler (uzaktan kod, tarayıcı, dış ödeme, sensör)
+          rm -rf /tmp/ipa && mkdir -p /tmp/ipa && unzip -q "$IPA" -d /tmp/ipa
+          APP=$(ls -d /tmp/ipa/Payload/*.app)
+          strings -a "$APP/Frameworks/UnityFramework.framework/UnityFramework" "$APP/$(basename "$APP" .app)" 2>/dev/null \
+            | grep -Eio "JSContext|evaluateJavaScript|WKWebView|SFSafariViewController|ExternalPurchase[A-Za-z]*|dlopen|LoadFromWeb|UnityWebRequestAssetBundle|RemoteConfig|isTestFlight|sandboxReceipt|CMPedometer|CLLocationManager|AVCaptureDevice" \
+            | sort | uniq -c | sort -rn > tarama/ikili_izler.txt || true
+          echo "===== GREENLIGHT ====="; cat tarama/greenlight.txt
+          echo "===== İKİLİ DOSYA İZLERİ ====="; cat tarama/ikili_izler.txt
+    artifacts:
+      - build/ios/ipa/*.ipa
+      - /tmp/xcodebuild_logs/*.log
+      - tarama/*.txt
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true
