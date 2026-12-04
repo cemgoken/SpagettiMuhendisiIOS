@@ -1,6 +1,6 @@
 # Spaghetti Engineer → TestFlight, built on Codemagic's Mac machines (no Mac needed here).
 # Unity on Windows makes upload/spagetti-xcode.zip  (Spagetti > iOS: Build Xcode Project (for TestFlight)).
-# That zip is put in Dropbox; its direct-download link (ending in dl=1) is the XCODE_ZIP_URL variable
+# That zip is put in Google Drive (G:\\Drive'ım\\iosUpload); its direct-download link is the XCODE_ZIP_URL variable
 # (Codemagic > app > Environment variables, group "spagetti"). Builds are started by hand: "Start new build".
 workflows:
   ios-testflight:
@@ -30,13 +30,20 @@ workflows:
           ls xcode
       - name: CocoaPods (only if Unity added a Podfile)
         script: |
-          if [ -f xcode/Podfile ]; then cd xcode && pod install; fi
+          if [ -f xcode/Podfile ]; then cd xcode && pod install && cd ..; fi
+          # Yeni Xcode 15.0 altını kabul etmiyor: Pods hedeflerini 15.0'a çek
+          if [ -f xcode/Pods/Pods.xcodeproj/project.pbxproj ]; then
+            sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = (1[0-4]|[0-9])\.[0-9]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' xcode/Pods/Pods.xcodeproj/project.pbxproj
+          fi
+          sed -i '' -E 's/IPHONEOS_DEPLOYMENT_TARGET = (1[0-4]|[0-9])\.[0-9]+;/IPHONEOS_DEPLOYMENT_TARGET = 15.0;/g' xcode/Unity-iPhone.xcodeproj/project.pbxproj
       - name: Apply App Store signing profile
         script: |
           xcode-project use-profiles --project xcode/Unity-iPhone.xcodeproj
       - name: Next build number
         script: |
           NEXT=$((BUILD_NUMBER + 1))           # Codemagic's own counter: grows with every build
+          ASC=$(app-store-connect get-latest-testflight-build-number 6834581762 2>/dev/null | tail -1 | tr -dc '0-9')
+          if [ -n "$ASC" ] && [ "$NEXT" -le "$ASC" ]; then NEXT=$((ASC + 1)); fi   # App Store'daki en büyük numaranın üstünde kal
           echo "Build number: $NEXT"
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $NEXT" xcode/Info.plist
       - name: Build the .ipa
